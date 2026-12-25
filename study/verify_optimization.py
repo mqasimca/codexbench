@@ -8,9 +8,9 @@ from optimization import BLOCKS, schedule
 from verify_sweep import read
 
 
-def verify(rows, blocks=BLOCKS):
+def verify(rows, blocks=BLOCKS, *, design=schedule):
     groups = defaultdict(list)
-    for (block, build, trace, fixture), row in zip(schedule(blocks), rows, strict=True):
+    for (block, build, trace, fixture), row in zip(design(blocks), rows, strict=True):
         assert row["block"] == block and row["build"] == build
         assert row["cpu_us"] > 0 and row["max_rss_kib"] > 0
         report = row["report"]
@@ -51,18 +51,18 @@ def table(groups):
         print(f"| {build} | {label} | {fixture} | {len(samples)-len(elapsed)}/{len(samples)} | {missing} | {midpoint} |")
 
 
-def diagnostics(groups):
+def diagnostics(groups, builds=("opt0", "opt3")):
     for name, samples in sorted(groups.items()):
         outcomes = Counter((s["status"], s["runtime"], s["stages"], s.get("internal"), s["late_terminal"])
                            for sample in samples for s in sample["servers"].values())
         print(name, dict(outcomes))
-    for trace in (False, True):
+    for trace in sorted({key[1] for key in groups}):
         pairs = Counter()
         for fixture in ("rust", "python"):
-            left, right = (groups[b, trace, fixture] for b in ("opt0", "opt3"))
+            left, right = (groups[b, trace, fixture] for b in builds)
             for a, b in zip(left, right, strict=True):
                 pairs[a["complete_ms"] is None, b["complete_ms"] is None] += 1
-        print("Markers", trace, "incomplete pairs (opt0, opt3)", dict(pairs))
+        print("Markers", trace, "incomplete pairs", builds, dict(pairs))
 
 
 if __name__ == "__main__":

@@ -26,9 +26,9 @@ def schedule(blocks):
             yield block, *case
 
 
-def binaries(dirs):
+def binaries(dirs, names=BUILDS):
     paths = {name: (folder / "codex").resolve(strict=True)
-             for name, folder in zip(BUILDS, dirs, strict=True)}
+             for name, folder in zip(names, dirs, strict=True)}
     if len({(p.stat().st_dev, p.stat().st_ino) for p in paths.values()}) != 3:
         raise ValueError("supply three distinct binaries")
     for path in paths.values():
@@ -48,11 +48,15 @@ def main():
     if args.blocks < 1:
         parser.error("positive block count required")
     paths = binaries([args.opt0, args.opt3, args.stock])
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as directory, args.output.open("x") as out:
+    run(paths, args.output, schedule(args.blocks))
+
+
+def run(paths, output, cases):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as directory, output.open("x") as out:
         link = Path(directory) / "codex"
         env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"])
-        for block, build, trace, fixture in schedule(args.blocks):
+        for block, build, trace, fixture in cases:
             link.unlink(missing_ok=True)
             link.symlink_to(paths[build])
             command = ["target/release/codexbench", "mcp", "--json", "--snapshot",

@@ -2,12 +2,13 @@
 import unittest
 
 from optimization import schedule
+from targets import schedule as target_schedule
 from verify_optimization import verify
 
 
-def block():
+def block(design=schedule):
     rows = []
-    for index, build, trace, fixture in schedule(1):
+    for index, build, trace, fixture in design(1):
         servers = {}
         for i in range(25):
             s = dict(status="ready", stages="+DIiNLl", observed_ms=2, launches=1)
@@ -29,6 +30,22 @@ class OptimizationTest(unittest.TestCase):
         self.assertEqual(len(cases), 10)
         self.assertFalse(any(name == "stock" and trace for name, trace, _ in cases))
         self.assertEqual(len(verify(block(), 1)), 10)
+
+    def test_target_design(self):
+        groups = verify(block(target_schedule), 1, design=target_schedule)
+        self.assertEqual(set(groups), {
+            (build, False, fixture)
+            for build in ("gnu", "musl", "stock")
+            for fixture in ("python", "rust")
+        })
+        with self.assertRaises(AssertionError):
+            verify(block(target_schedule), 1)
+
+    def test_target_requires_matching_deadlines(self):
+        rows = block(target_schedule)
+        rows[3]["report"]["settings"]["deadline_ms"] = 13000
+        with self.assertRaises(AssertionError):
+            verify(rows, 1, design=target_schedule)
 
     def test_reject_missing_or_swapped_runs(self):
         rows = block()
