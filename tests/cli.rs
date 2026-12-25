@@ -71,6 +71,7 @@ fn live_isolated_sessions() -> Result {
                 "1",
                 "--delay-ms",
                 delay,
+                "--snapshot",
                 "--json",
             ])
             .output()?;
@@ -85,6 +86,13 @@ fn live_isolated_sessions() -> Result {
         let data: Value = serde_json::from_str(&report)?;
         let servers = &data["samples"][0]["servers"];
         assert_eq!(servers["bench1"]["status"], "ready");
+        assert_eq!(servers["bench1"]["runtime"], "connected");
+        assert_eq!(servers["bench1"]["starting_seen"], true);
+        assert!(
+            servers["bench1"]["stages"]
+                .as_str()
+                .is_some_and(|s| s.ends_with("IiNLl"))
+        );
         assert_eq!(
             servers["bench0"]["status"],
             if expected == 0 { "ready" } else { "failed" }
@@ -111,8 +119,13 @@ read -r init
 echo '{"id":1,"result":{"userAgent":"codexbench/0.0.1"}}'
 read -r initialized
 read -r start
-echo '{"id":2,"result":{}}'
+echo '{"id":2,"result":{"thread":{"id":"private-thread"}}}'
+echo '{"method":"mcpServer/startupStatus/updated","params":{"name":"bench1","status":"starting"}}'
 echo '{"method":"mcpServer/startupStatus/updated","params":{"name":"bench0","status":"ready"}}'
+read -r query
+case "$query" in *mcpServerStatus/list*private-thread*) ;; *) exit 1 ;; esac
+echo '{"method":"mcpServer/startupStatus/updated","params":{"name":"bench1","status":"ready"}}'
+echo '{"id":3,"result":{"data":[{"name":"bench1","runtimeStatus":"connected","tools":{"secret":{}}}]}}'
 read -r until_closed
 "#,
     )?;
@@ -125,8 +138,8 @@ read -r until_closed
             "1",
             "--servers",
             "2",
-            "--timeout-sec",
-            "1",
+            "--deadline-ms",
+            "500",
             "--json",
         ])
         .output()?;
@@ -137,6 +150,13 @@ read -r until_closed
         report["samples"][0]["servers"]["bench1"]["status"],
         "missing"
     );
+    let missing = &report["samples"][0]["servers"]["bench1"];
+    assert_eq!(missing["starting_seen"], true);
+    assert_eq!(missing["late_terminal"], true);
+    assert_eq!(missing["runtime"], "connected");
+    assert_eq!(report["schema_version"], 2);
+    assert!(!report.to_string().contains("private-thread"));
+    assert!(!report.to_string().contains("secret"));
     assert!(report["complete_ms"].is_null());
     assert!(report["first_ready_ms"]["p50"].is_number());
     Ok(())

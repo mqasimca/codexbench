@@ -46,7 +46,19 @@ pub fn run(opts: &Settings) -> Result<Sample> {
         let counter = home.path().join(&name);
         std::fs::write(&counter, "")?;
         let counter = serde_json::to_string(&counter)?;
-        servers.insert(name.clone(), None);
+        servers.insert(
+            name.clone(),
+            Server {
+                launches: 0,
+                stages: String::new(),
+                runtime: None,
+                starting_seen: false,
+                late_terminal: false,
+                status: "missing".into(),
+                observed_ms: None,
+                duration_ms: None,
+            },
+        );
         config += &format!(
             "[mcp_servers.{name}]\ncommand={bin}\nenv={{CODEXBENCH_COUNTER={counter}}}\nargs=[\"fixture\",\"{delay}\"]\nstartup_timeout_sec={}\n",
             opts.timeout_sec
@@ -85,36 +97,25 @@ pub fn run(opts: &Settings) -> Result<Sample> {
         "{}",
         json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codexbench","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}})
     )?;
-    let deadline = Duration::from_secs(opts.timeout_sec * 2 + 3);
+    let deadline = opts
+        .deadline_ms
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(opts.timeout_sec * 2 + 3));
+    let mut thread_id = None;
     let mut thread_ms = None;
     let mut version: Option<String> = None;
-    loop {
+    let mut late = None;
+    let complete_ms = loop {
         let (elapsed, line) = match rx.recv_timeout(deadline.saturating_sub(start.elapsed())) {
             Ok(item) if item.0 <= deadline => item,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 bail!("Codex exited before startup completed")
             }
-            _ => {
-                let mut results = BTreeMap::new();
-                for (name, state) in servers {
-                    let launches = std::fs::metadata(home.path().join(&name))?.len();
-                    results.insert(
-                        name,
-                        state.unwrap_or(Server {
-                            status: "missing".into(),
-                            launches,
-                            observed_ms: None,
-                            duration_ms: None,
-                        }),
-                    );
-                }
-                return Ok(Sample {
-                    codex: version.context("Codex initialize deadline exceeded")?,
-                    thread_ms: thread_ms.context("thread/start deadline exceeded")?,
-                    complete_ms: None,
-                    servers: results,
-                });
+            Ok((_, line)) => {
+                late = Some(line?);
+                break None;
             }
+            Err(mpsc::RecvTimeoutError::Timeout) => break None,
         };
         let msg: Value = serde_json::from_str(&line?)?;
         ensure!(
@@ -147,6 +148,7 @@ pub fn run(opts: &Settings) -> Result<Sample> {
             )?;
         } else if msg["id"] == 2 {
             thread_ms = Some(ms);
+            thread_id = msg["result"]["thread"]["id"].as_str().map(str::to_owned);
         } else if msg["method"] == "mcpServer/startupStatus/updated" {
             let p = &msg["params"];
             let Some(name) = p["name"].as_str() else {
@@ -156,29 +158,88 @@ pub fn run(opts: &Settings) -> Result<Sample> {
                 continue;
             };
             let status = match p["status"].as_str() {
-                Some("starting") => continue,
+                Some("starting") => {
+                    slot.starting_seen = true;
+                    continue;
+                }
                 Some(s @ ("ready" | "failed" | "cancelled")) => s,
                 _ => bail!("unknown server state"),
             };
-            slot.get_or_insert(Server {
-                status: status.to_owned(),
-                launches: std::fs::metadata(home.path().join(name))?.len(),
-                observed_ms: Some(ms),
-                duration_ms: p["durationMs"].as_u64(),
-            });
+            if slot.observed_ms.is_none() {
+                slot.status = status.to_owned();
+                slot.observed_ms = Some(ms);
+                slot.duration_ms = p["durationMs"].as_u64();
+            }
         }
-        if let Some(thread_ms) = thread_ms
-            && servers.values().all(Option::is_some)
-        {
-            return Ok(Sample {
-                codex: version.context("missing handshake")?,
-                thread_ms,
-                complete_ms: Some(ms),
-                servers: servers
-                    .into_iter()
-                    .filter_map(|(k, v)| Some((k, v?)))
-                    .collect(),
-            });
+        if thread_ms.is_some() && servers.values().all(|s| s.observed_ms.is_some()) {
+            break Some(ms);
         }
+    };
+    let mut sample = Sample {
+        codex: version.context("Codex initialize deadline exceeded")?,
+        thread_ms: thread_ms.context("thread/start deadline exceeded")?,
+        complete_ms,
+        servers,
+    };
+    // Freeze fixture evidence before the snapshot can trigger additional discovery.
+    for (name, server) in &mut sample.servers {
+        server.stages = std::fs::read_to_string(home.path().join(name))?;
+        server.launches = server.stages.matches('+').count() as u64;
+    }
+    if (complete_ms.is_none() || opts.snapshot)
+        && let Some(id) = thread_id
+    {
+        if let Some(line) = late {
+            observe_late(&mut sample, &serde_json::from_str(&line)?);
+        }
+        writeln!(
+            stdin,
+            "{}",
+            json!({"id":3,"method":"mcpServerStatus/list","params":{"threadId":id,"limit":100}})
+        )?;
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            let Ok((_, line)) = rx.recv_timeout(end.saturating_duration_since(Instant::now()))
+            else {
+                break;
+            };
+            let msg: Value = serde_json::from_str(&line?)?;
+            if msg["id"] == 3 {
+                if let Some(rows) = msg["result"]["data"].as_array() {
+                    for row in rows {
+                        if let Some(server) =
+                            row["name"].as_str().and_then(|n| sample.servers.get_mut(n))
+                        {
+                            server.runtime = match row["runtimeStatus"].as_str() {
+                                Some(
+                                    s @ ("connected"
+                                    | "failed"
+                                    | "notStarted"
+                                    | "starting"
+                                    | "cancelled"
+                                    | "authenticationRequired"
+                                    | "disabled"),
+                                ) => Some(s.to_owned()),
+                                _ => Some("unknown".into()),
+                            };
+                        }
+                    }
+                }
+                break;
+            }
+            observe_late(&mut sample, &msg);
+        }
+    }
+    Ok(sample)
+}
+
+fn observe_late(sample: &mut Sample, msg: &Value) {
+    let p = &msg["params"];
+    if msg["method"] == "mcpServer/startupStatus/updated"
+        && matches!(p["status"].as_str(), Some("failed" | "cancelled" | "ready"))
+        && let Some(server) = p["name"].as_str().and_then(|n| sample.servers.get_mut(n))
+        && server.observed_ms.is_none()
+    {
+        server.late_terminal = true;
     }
 }

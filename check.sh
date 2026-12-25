@@ -6,3 +6,4 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked -- --include-ignored
 bash -n study/run.sh
 python3 study/verify.py
+python3 study/audit.py

@@ -1,6 +1,6 @@
 [package]
 name = "codexbench"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Measure Codex MCP startup with synthetic stdio servers"
 publish = false

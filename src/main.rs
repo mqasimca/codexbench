@@ -29,6 +29,12 @@ struct Settings {
     delay_ms: u64,
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=60))]
     timeout_sec: u64,
+    /// Also query thread runtime status after fully observed runs
+    #[arg(long)]
+    snapshot: bool,
+    /// Override the observer deadline independently of the MCP timeout
+    #[arg(long,value_parser=clap::value_parser!(u64).range(500..=180000))]
+    deadline_ms: Option<u64>,
     #[arg(long)]
     #[serde(skip)]
     json: bool,
@@ -36,6 +42,10 @@ struct Settings {
 #[derive(Serialize)]
 struct Server {
     launches: u64,
+    stages: String,
+    starting_seen: bool,
+    runtime: Option<String>,
+    late_terminal: bool,
     status: String,
     observed_ms: Option<u64>,
     duration_ms: Option<u64>,
@@ -93,7 +103,7 @@ fn main() -> Result<ExitCode> {
         .filter(|s| s.status != "ready")
         .count();
     let report = Report {
-        schema_version: 1,
+        schema_version: 2,
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         complete_ms: stats(samples.iter().filter_map(|s| s.complete_ms).collect()),
@@ -127,6 +137,17 @@ fn main() -> Result<ExitCode> {
                 s.servers.values().filter(|v| v.status == "ready").count(),
                 report.settings.servers
             );
+            for (name, server) in &s.servers {
+                if server.status != "ready" {
+                    println!(
+                        "  {name} {} | stages {} | runtime {} | late terminal {}",
+                        server.status,
+                        server.stages,
+                        server.runtime.as_deref().unwrap_or("unavailable"),
+                        server.late_terminal
+                    );
+                }
+            }
         }
         for (name, summary) in [
             ("First ready", report.first_ready_ms),

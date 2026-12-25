@@ -21,7 +21,7 @@ def verify(root, case):
     opts = report["settings"]
     n = 5 if case == "timeout" else int(case)
     samples = report["samples"]
-    assert report["schema_version"] == 1
+    assert report["schema_version"] in (1, 2)
     assert opts["servers"] == n
     assert len(samples) == opts["iterations"] == (5 if case == "timeout" else 100)
     assert opts["delay_ms"] == (10000 if case == "timeout" else 0)
