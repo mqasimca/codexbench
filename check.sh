@@ -8,3 +8,5 @@ bash -n study/run.sh
 python3 study/verify.py
 python3 study/audit.py
 python3 study/verify_sweep.py
+python3 study/test_optimization.py
+python3 study/verify_optimization.py
