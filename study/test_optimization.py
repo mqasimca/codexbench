@@ -2,6 +2,7 @@
 import unittest
 
 from optimization import schedule
+from pipeline import ARMS, schedule as pipeline_schedule
 from targets import schedule as target_schedule
 from verify_optimization import verify
 
@@ -30,6 +31,17 @@ class OptimizationTest(unittest.TestCase):
         self.assertEqual(len(cases), 10)
         self.assertFalse(any(name == "stock" and trace for name, trace, _ in cases))
         self.assertEqual(len(verify(block(), 1)), 10)
+
+    def test_pipeline_design(self):
+        rows = block(pipeline_schedule)
+        groups = verify(rows, 1, design=pipeline_schedule)
+        self.assertEqual(len(groups), 12)
+        for arm in ARMS:
+            for fixture in ("rust", "python"):
+                self.assertEqual(len(groups[arm, False, fixture]), 1)
+        rows[0]["build"] = "not-a-build"
+        with self.assertRaises(AssertionError):
+            verify(rows, 1, design=pipeline_schedule)
 
     def test_target_design(self):
         groups = verify(block(target_schedule), 1, design=target_schedule)

@@ -2,7 +2,7 @@
 
 Measure how long Codex takes to report MCP servers ready, and what happens when one server stalls. This independent Rust CLI starts the real Codex app server with synthetic local stdio tools.
 
-[GNU and musl study](study/TARGETS.md) · [Optimization study](study/OPTIMIZATION.md) · [Fixture study](study/SWEEP.md) · [Version comparison](study/COMPARISON.md) · [Startup study](study/README.md) · [Measurements](study/data) · [Releases](https://github.com/mqasimca/codexbench/releases)
+[Release pipeline study](study/PIPELINE.md) · [GNU and musl study](study/TARGETS.md) · [Optimization study](study/OPTIMIZATION.md) · [Fixture study](study/SWEEP.md) · [Version comparison](study/COMPARISON.md) · [Startup study](study/README.md) · [Measurements](study/data) · [Releases](https://github.com/mqasimca/codexbench/releases)
 
 ## Run a benchmark
 
