@@ -34,15 +34,43 @@ impl Drop for Session {
 
 pub fn run(opts: &Settings) -> Result<Sample> {
     let home = tempfile::tempdir()?;
-    let bin = std::env::current_exe()?;
+    let (bin, args) = match opts.fixture {
+        crate::Fixture::Rust => (std::env::current_exe()?, vec!["fixture".to_owned()]),
+        crate::Fixture::Python => {
+            let script = home.path().join("control.py");
+            std::fs::write(&script, include_bytes!("fixture.py"))?;
+            let python = std::env::split_paths(&std::env::var_os("PATH").context("missing PATH")?)
+                .map(|p| p.join("python3"))
+                .find(|p| p.is_absolute() && p.is_file())
+                .context("python3 required for Python fixture")?;
+            (
+                python,
+                vec![
+                    "-I".into(),
+                    "-S".into(),
+                    script.to_str().context("non-UTF8 script path")?.to_owned(),
+                ],
+            )
+        }
+    };
     let bin = serde_json::to_string(bin.to_str().context("non-UTF8 executable path")?)?;
     let mut config = String::from(
         "[features]\nplugins=false\n[analytics]\nenabled=false\n[feedback]\nenabled=false\n",
     );
+    let trace = home.path().join("internal");
+    if opts.internal_trace {
+        std::fs::create_dir(&trace)?;
+    }
     let mut servers = BTreeMap::new();
     for i in 0..opts.servers {
         let delay = if i == 0 { opts.delay_ms } else { 0 };
+        let mut command_args = args.clone();
+        command_args.push(delay.to_string());
+        let command_args = serde_json::to_string(&command_args)?;
         let name = format!("bench{i}");
+        if opts.internal_trace {
+            std::fs::write(trace.join(&name), "")?;
+        }
         let counter = home.path().join(&name);
         std::fs::write(&counter, "")?;
         let counter = serde_json::to_string(&counter)?;
@@ -51,6 +79,7 @@ pub fn run(opts: &Settings) -> Result<Sample> {
             Server {
                 launches: 0,
                 stages: String::new(),
+                internal: None,
                 runtime: None,
                 starting_seen: false,
                 late_terminal: false,
@@ -60,7 +89,7 @@ pub fn run(opts: &Settings) -> Result<Sample> {
             },
         );
         config += &format!(
-            "[mcp_servers.{name}]\ncommand={bin}\nenv={{CODEXBENCH_COUNTER={counter}}}\nargs=[\"fixture\",\"{delay}\"]\nstartup_timeout_sec={}\n",
+            "[mcp_servers.{name}]\ncommand={bin}\nenv={{CODEXBENCH_COUNTER={counter}}}\nargs={command_args}\nstartup_timeout_sec={}\n",
             opts.timeout_sec
         );
     }
@@ -72,6 +101,7 @@ pub fn run(opts: &Settings) -> Result<Sample> {
             .current_dir(home.path())
             .env_clear()
             .env("PATH", std::env::var_os("PATH").context("missing PATH")?)
+            .envs(opts.internal_trace.then_some(("CODEXBENCH_TRACE", &trace)))
             .env("HOME", home.path())
             .env("CODEX_HOME", home.path())
             .env("CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG", "1")
@@ -183,8 +213,25 @@ pub fn run(opts: &Settings) -> Result<Sample> {
     };
     // Freeze fixture evidence before the snapshot can trigger additional discovery.
     for (name, server) in &mut sample.servers {
+        if opts.internal_trace {
+            let stages = std::fs::read_to_string(trace.join(name))?;
+            ensure!(
+                stages.chars().all(|c| "WIiLlME".contains(c)),
+                "unexpected internal trace"
+            );
+            server.internal = Some(stages);
+        }
         server.stages = std::fs::read_to_string(home.path().join(name))?;
         server.launches = server.stages.matches('+').count() as u64;
+    }
+    if opts.internal_trace {
+        ensure!(
+            sample
+                .servers
+                .values()
+                .any(|s| s.internal.as_ref().is_some_and(|trace| !trace.is_empty())),
+            "no internal markers received. Use an instrumented Codex build for --internal-trace"
+        );
     }
     if (complete_ms.is_none() || opts.snapshot)
         && let Some(id) = thread_id

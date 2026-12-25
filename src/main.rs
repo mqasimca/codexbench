@@ -18,8 +18,18 @@ enum Action {
     #[command(hide = true)]
     Fixture { delay_ms: u64 },
 }
+#[derive(Clone, Copy, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Fixture {
+    Rust,
+    Python,
+}
+
 #[derive(Args, Serialize)]
 struct Settings {
+    /// Synthetic stdio implementation. Python requires python3 on PATH.
+    #[arg(long, value_enum, default_value = "rust")]
+    fixture: Fixture,
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u32).range(1..=50))]
     servers: u32,
     #[arg(long,default_value_t=3,value_parser=clap::value_parser!(u32).range(1..=1000))]
@@ -29,6 +39,9 @@ struct Settings {
     delay_ms: u64,
     #[arg(long,default_value_t=5,value_parser=clap::value_parser!(u64).range(1..=60))]
     timeout_sec: u64,
+    /// Collect optional markers from a locally instrumented Codex build
+    #[arg(long)]
+    internal_trace: bool,
     /// Also query thread runtime status after fully observed runs
     #[arg(long)]
     snapshot: bool,
@@ -43,6 +56,8 @@ struct Settings {
 struct Server {
     launches: u64,
     stages: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    internal: Option<String>,
     starting_seen: bool,
     runtime: Option<String>,
     late_terminal: bool,

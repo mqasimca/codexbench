@@ -2,7 +2,7 @@
 
 Measure how long Codex takes to report MCP servers ready, and what happens when one server stalls. This independent Rust CLI starts the real Codex app server with synthetic local stdio tools.
 
-[Version comparison](study/COMPARISON.md) · [Startup study](study/README.md) · [Measurements](study/data) · [Releases](https://github.com/mqasimca/codexbench/releases)
+[Fixture study](study/SWEEP.md) · [Version comparison](study/COMPARISON.md) · [Startup study](study/README.md) · [Measurements](study/data) · [Releases](https://github.com/mqasimca/codexbench/releases)
 
 ## Run a benchmark
 
@@ -15,6 +15,16 @@ target/release/codexbench mcp --servers 25 --iterations 10 --json > report.json
 ```
 
 To use the Linux release, download both assets from the same release, run `sha256sum -c SHA256SUMS`, then `tar -xzf codexbench-linux-x86_64.tar.gz` and `./codexbench --help`. The binary requires glibc 2.39 or newer.
+
+### Compare server implementations
+
+The default fixture is Rust. Use `--fixture python` for the independent Python control. Python 3 must be available on PATH. The benchmark writes the embedded server to a temporary directory and launches it in isolated mode with no third-party packages.
+
+```sh
+target/release/codexbench mcp --fixture python --servers 25 --iterations 5 --snapshot --json > python.json
+```
+
+Use `--internal-trace` only with the [instrumented local build](study/INSTRUMENTATION.md). It adds an optional `internal` trace to server records in schema v2. The stock binary does not emit markers. The [fixture study](study/SWEEP.md) compares both builds and reports CPU time and peak resident memory.
 
 ### Delay one server
 

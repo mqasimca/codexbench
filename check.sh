@@ -7,3 +7,4 @@ cargo test --locked -- --include-ignored
 bash -n study/run.sh
 python3 study/verify.py
 python3 study/audit.py
+python3 study/verify_sweep.py

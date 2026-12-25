@@ -58,7 +58,12 @@ fn fixture_protocol() -> Result {
 #[test]
 #[ignore = "requires Codex on PATH"]
 fn live_isolated_sessions() -> Result {
-    for (delay, expected) in [("0", 0), ("10000", 2)] {
+    for (fixture, delay, expected) in [
+        ("rust", "0", 0),
+        ("rust", "10000", 2),
+        ("python", "0", 0),
+        ("python", "10000", 2),
+    ] {
         let out = cli()
             .env("CODEX_HOME", "private-canary")
             .args([
@@ -69,6 +74,8 @@ fn live_isolated_sessions() -> Result {
                 "2",
                 "--timeout-sec",
                 "1",
+                "--fixture",
+                fixture,
                 "--delay-ms",
                 delay,
                 "--snapshot",
@@ -84,6 +91,7 @@ fn live_isolated_sessions() -> Result {
         let report = String::from_utf8(out.stdout)?;
         assert!(!report.contains("private-canary"));
         let data: Value = serde_json::from_str(&report)?;
+        assert_eq!(data["settings"]["fixture"], fixture);
         let servers = &data["samples"][0]["servers"];
         assert_eq!(servers["bench1"]["status"], "ready");
         assert_eq!(servers["bench1"]["runtime"], "connected");
@@ -115,6 +123,8 @@ fn missing_events_are_censored() -> Result {
     std::fs::write(
         &path,
         r#"#!/bin/sh
+printf WIiLlME > "$CODEXBENCH_TRACE/bench0"
+printf WIiL > "$CODEXBENCH_TRACE/bench1"
 read -r init
 echo '{"id":1,"result":{"userAgent":"codexbench/0.0.1"}}'
 read -r initialized
@@ -138,6 +148,7 @@ read -r until_closed
             "1",
             "--servers",
             "2",
+            "--internal-trace",
             "--deadline-ms",
             "500",
             "--json",
@@ -151,6 +162,7 @@ read -r until_closed
         "missing"
     );
     let missing = &report["samples"][0]["servers"]["bench1"];
+    assert_eq!(missing["internal"], "WIiL");
     assert_eq!(missing["starting_seen"], true);
     assert_eq!(missing["late_terminal"], true);
     assert_eq!(missing["runtime"], "connected");
@@ -159,5 +171,17 @@ read -r until_closed
     assert!(!report.to_string().contains("secret"));
     assert!(report["complete_ms"].is_null());
     assert!(report["first_ready_ms"]["p50"].is_number());
+    Ok(())
+}
+
+#[test]
+fn python_control_requires_python() -> Result {
+    let dir = tempfile::tempdir()?;
+    let out = cli()
+        .env("PATH", dir.path())
+        .args(["mcp", "--fixture", "python"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr)?.contains("python3 required"));
     Ok(())
 }
